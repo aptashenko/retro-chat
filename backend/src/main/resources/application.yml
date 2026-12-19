@@ -1,0 +1,37 @@
+spring:
+  application:
+    name: retrochat
+
+retrochat:
+  auth:
+    secure-cookies: true
+    login-attempts-per-minute: 5
+  chat:
+    allowed-origins: http://localhost:8080,http://127.0.0.1:8080
+
+server:
+  forward-headers-strategy: none
+  servlet:
+    session:
+      tracking-modes: cookie
+      cookie:
+        name: RETROCHAT_CSRF
+        path: /
+        http-only: true
+        secure: ${retrochat.auth.secure-cookies}
+        same-site: lax
+
+management:
+  endpoints:
+    web:
+      base-path: /api
+      exposure:
+        include: health
+  endpoint:
+    health:
+      show-details: never
+      probes:
+        enabled: true
+      group:
+        readiness:
+          include: readinessState,db

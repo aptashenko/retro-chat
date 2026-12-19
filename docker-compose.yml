@@ -1,0 +1,52 @@
+services:
+  frontend:
+    build: ./frontend
+    ports:
+      - "127.0.0.1:${RETROCHAT_HTTP_PORT:-8080}:8080"
+    depends_on:
+      backend:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:8080/healthz"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  backend:
+    build: ./backend
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/retrochat
+      SPRING_DATASOURCE_USERNAME: retrochat
+      SPRING_DATASOURCE_PASSWORD: "${RETROCHAT_DB_PASSWORD:?Set RETROCHAT_DB_PASSWORD in the local environment}"
+      RETROCHAT_AUTH_SECURE_COOKIES: "${RETROCHAT_AUTH_SECURE_COOKIES:-false}"
+      RETROCHAT_AUTH_TRUSTED_PROXY: frontend
+      RETROCHAT_AUTH_LOGIN_ATTEMPTS_PER_MINUTE: "${RETROCHAT_AUTH_LOGIN_ATTEMPTS_PER_MINUTE:-5}"
+      RETROCHAT_CHAT_ALLOWED_ORIGINS: "${RETROCHAT_CHAT_ALLOWED_ORIGINS:-http://localhost:${RETROCHAT_HTTP_PORT:-8080},http://127.0.0.1:${RETROCHAT_HTTP_PORT:-8080}}"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/api/health/readiness"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 20s
+
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: retrochat
+      POSTGRES_USER: retrochat
+      POSTGRES_PASSWORD: "${RETROCHAT_DB_PASSWORD:?Set RETROCHAT_DB_PASSWORD in the local environment}"
+    ports:
+      - "127.0.0.1:${RETROCHAT_DB_PORT:-5432}:5432"
+    volumes:
+      - retrochat-postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "retrochat", "-d", "retrochat"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  retrochat-postgres:
