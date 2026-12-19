@@ -20,7 +20,11 @@ export type ChatEvent =
     }
   | { type: "room.member.joined" | "room.member.left"; data: RoomEvent }
   | { type: "conversation.read"; data: { conversationId: string } }
-  | { type: "sync.ready" | "room.selected"; data: { requestId: string } }
+  | {
+      type: "sync.ready" | "room.selected" | "mafia.ack";
+      data: { requestId: string };
+    }
+  | { type: "mafia.changed"; data: { roomName: string } }
   | {
       type: "command.error";
       data: { requestId?: string; clientMessageId?: string; message: string };
@@ -80,8 +84,13 @@ export function parseChatEvent(body: string): ChatEvent | undefined {
       break;
     case "sync.ready":
     case "room.selected":
+    case "mafia.ack":
       if (typeof data.requestId === "string")
         return { type, data: { requestId: data.requestId } };
+      break;
+    case "mafia.changed":
+      if (typeof data.roomName === "string")
+        return { type, data: { roomName: data.roomName } };
       break;
     case "command.error":
       if (typeof data.message === "string") {

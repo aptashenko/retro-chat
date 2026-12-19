@@ -31,6 +31,7 @@ const {
   openingPeer,
   activePending,
   systemEvents,
+  mafia,
   selectRoom,
   selectConversation,
   openConversation,
@@ -40,13 +41,24 @@ const {
   discardSend,
   refresh,
 } = useChatWorkspace(props.guest, () => emit("expired"));
+const {
+  view: mafiaView,
+  problem: mafiaProblem,
+  status: mafiaStatus,
+  busy: mafiaBusy,
+  expanded: mafiaExpanded,
+  showInfo: mafiaInfo,
+  run: runMafia,
+} = mafia;
 
-const mobilePanel = ref<"channels" | "people" | null>(null);
+const openPanel = ref<"channels" | "people" | null>(null);
 const unreadTotal = computed(() =>
   conversationList.value.reduce((total, chat) => total + chat.unreadCount, 0),
 );
 const peopleTab = ref<"channel" | "everyone">("channel");
 const drafts = reactive(new Map<string, string>());
+const channelPicker = useTemplateRef<HTMLElement>("channel-picker");
+const channelToggle = useTemplateRef<HTMLButtonElement>("channel-toggle");
 const chatHeading = useTemplateRef<HTMLElement>("chat-heading");
 const key = computed(() => (target.value ? targetPath(target.value) : ""));
 const draft = computed({
@@ -83,9 +95,28 @@ const people = computed(() => {
 });
 
 function closePanel() {
-  if (mobilePanel.value === null) return;
-  mobilePanel.value = null;
+  if (openPanel.value === null) return;
+  openPanel.value = null;
   void nextTick(() => chatHeading.value?.focus());
+}
+
+function dismissChannels(target: EventTarget | null) {
+  if (
+    openPanel.value === "channels" &&
+    target instanceof Node &&
+    !channelPicker.value?.contains(target)
+  ) {
+    openPanel.value = null;
+  }
+}
+
+function dismissPanel() {
+  if (openPanel.value === "channels") {
+    openPanel.value = null;
+    channelToggle.value?.focus();
+  } else {
+    closePanel();
+  }
 }
 
 function chooseRoom(room: Room) {
@@ -104,7 +135,17 @@ async function choosePerson(user: User) {
 }
 
 function submit() {
-  if (canSend.value && send(draft.value)) drafts.delete(key.value);
+  if (!canSend.value) return;
+  const content = draft.value;
+  if (/^\/mafia(?:\s|$)/i.test(content.trim())) {
+    const destination = key.value;
+    void runMafia(content.trim()).then((accepted) => {
+      if (accepted && drafts.get(destination) === content)
+        drafts.delete(destination);
+    });
+  } else if (send(content)) {
+    drafts.delete(key.value);
+  }
 }
 
 function onEnter(event: KeyboardEvent) {
@@ -115,33 +156,94 @@ function onEnter(event: KeyboardEvent) {
 </script>
 
 <template>
-  <section class="retro-window workspace" aria-labelledby="workspace-title">
-    <header class="titlebar">
-      <span class="pixel-chat" aria-hidden="true" />
-      <h1 id="workspace-title">RetroChat</h1>
-    </header>
+  <div
+    class="workspace"
+    @click="dismissChannels($event.target)"
+    @keydown.esc="dismissPanel"
+  >
     <div class="menu-bar" aria-label="Chat controls">
-      <button
-        class="menu-button mobile-toggle"
-        type="button"
-        aria-controls="chat-navigation"
-        :aria-expanded="mobilePanel === 'channels'"
-        :aria-label="
-          unreadTotal ? `Channels, ${unreadTotal} unread messages` : undefined
-        "
-        @click="mobilePanel = mobilePanel === 'channels' ? null : 'channels'"
+      <div
+        ref="channel-picker"
+        class="channel-picker"
+        @focusout="dismissChannels($event.relatedTarget)"
       >
-        Channels
-        <span v-if="unreadTotal" class="unread-count" aria-hidden="true">{{
-          unreadTotal
-        }}</span>
-      </button>
+        <button
+          ref="channel-toggle"
+          class="menu-button channel-toggle"
+          type="button"
+          aria-controls="chat-navigation"
+          :aria-expanded="openPanel === 'channels'"
+          :aria-label="
+            unreadTotal ? `Channels, ${unreadTotal} unread messages` : undefined
+          "
+          @click="openPanel = openPanel === 'channels' ? null : 'channels'"
+        >
+          Channels
+          <span class="channel-caret" aria-hidden="true">▾</span>
+          <span v-if="unreadTotal" class="unread-count" aria-hidden="true">{{
+            unreadTotal
+          }}</span>
+        </button>
+        <nav
+          v-show="openPanel === 'channels'"
+          id="chat-navigation"
+          class="sidebar channel-dropdown"
+          aria-label="Chat navigation"
+        >
+          <h2 class="panel-title">Channels</h2>
+          <ul class="panel-list">
+            <li v-for="room in rooms" :key="room.name">
+              <button
+                class="list-button"
+                type="button"
+                :aria-current="
+                  target?.kind === 'room' && target.id === room.name
+                    ? 'true'
+                    : undefined
+                "
+                @click="chooseRoom(room)"
+              >
+                <span class="item-symbol" aria-hidden="true">#</span
+                >{{ room.name }}
+              </button>
+            </li>
+          </ul>
+          <h2 class="panel-title">Private chats</h2>
+          <ul v-if="conversationList.length" class="panel-list">
+            <li v-for="conversation in conversationList" :key="conversation.id">
+              <button
+                class="list-button"
+                type="button"
+                :aria-current="
+                  target?.kind === 'conversation' &&
+                  target.id === conversation.id
+                    ? 'true'
+                    : undefined
+                "
+                @click="chooseConversation(conversation)"
+              >
+                <span class="item-symbol private-symbol" aria-hidden="true"
+                  >▣</span
+                >
+                <span class="list-label">{{ conversation.peer.nickname }}</span>
+                <span
+                  v-if="conversation.unreadCount"
+                  class="unread-count"
+                  :aria-label="`${conversation.unreadCount} unread messages`"
+                  >{{ conversation.unreadCount }}</span
+                >
+              </button>
+            </li>
+          </ul>
+          <p v-else class="panel-empty">Choose someone from People.</p>
+        </nav>
+      </div>
       <button
         class="menu-button mobile-toggle"
         type="button"
         aria-controls="chat-people"
-        :aria-expanded="mobilePanel === 'people'"
-        @click="mobilePanel = mobilePanel === 'people' ? null : 'people'"
+        :aria-expanded="openPanel === 'people'"
+        @click="openPanel = openPanel === 'people' ? null : 'people'"
       >
         People
       </button>
@@ -163,70 +265,33 @@ function onEnter(event: KeyboardEvent) {
       </button>
       <span class="menu-user">{{ guest.nickname }}</span>
     </div>
-    <div class="chat-layout" @keydown.esc="closePanel">
-      <nav
-        id="chat-navigation"
-        class="sidebar sidebar-left"
-        :class="{ 'panel-open': mobilePanel === 'channels' }"
-        aria-label="Chat navigation"
-      >
-        <h2 class="panel-title">Channels</h2>
-        <ul class="panel-list">
-          <li v-for="room in rooms" :key="room.name">
-            <button
-              class="list-button"
-              type="button"
-              :aria-current="
-                target?.kind === 'room' && target.id === room.name
-                  ? 'true'
-                  : undefined
-              "
-              @click="chooseRoom(room)"
-            >
-              <span class="item-symbol" aria-hidden="true">#</span
-              >{{ room.name }}
-            </button>
-          </li>
-        </ul>
-        <h2 class="panel-title">Private chats</h2>
-        <ul v-if="conversationList.length" class="panel-list">
-          <li v-for="conversation in conversationList" :key="conversation.id">
-            <button
-              class="list-button"
-              type="button"
-              :aria-current="
-                target?.kind === 'conversation' && target.id === conversation.id
-                  ? 'true'
-                  : undefined
-              "
-              @click="chooseConversation(conversation)"
-            >
-              <span class="item-symbol private-symbol" aria-hidden="true"
-                >▣</span
-              >
-              <span class="list-label">{{ conversation.peer.nickname }}</span>
-              <span
-                v-if="conversation.unreadCount"
-                class="unread-count"
-                :aria-label="`${conversation.unreadCount} unread messages`"
-                >{{ conversation.unreadCount }}</span
-              >
-            </button>
-          </li>
-        </ul>
-        <p v-else class="panel-empty">Choose someone from People.</p>
-      </nav>
-
+    <div class="chat-layout">
       <section class="chat-pane" aria-labelledby="chat-heading">
         <header class="chat-heading">
           <h2 id="chat-heading" ref="chat-heading" tabindex="-1">
             {{ chatTitle }}
           </h2>
-          <p v-if="target?.kind === 'room' && currentRoom">
+          <p v-if="target?.kind === 'room' && target.id === 'general'">
+            Welcome to #general! Open <strong>Channels</strong> to see the
+            available channels.
+          </p>
+          <p v-else-if="target?.kind === 'room' && currentRoom">
             {{ currentRoom.description }}
           </p>
           <p v-else-if="activeConversation">Private chat</p>
         </header>
+        <MafiaPanel
+          v-if="target?.kind === 'room' && mafiaView"
+          v-model:expanded="mafiaExpanded"
+          v-model:show-info="mafiaInfo"
+          :game="mafiaView"
+          :disabled="!ready || signingOut || mafiaBusy"
+          :status="mafiaStatus"
+          @command="runMafia"
+        />
+        <p v-if="mafiaProblem" class="notice notice-error" role="alert">
+          {{ mafiaProblem }}
+        </p>
         <p
           v-if="sessionProblem || problem"
           class="notice notice-error"
@@ -238,6 +303,7 @@ function onEnter(event: KeyboardEvent) {
           :key="key"
           :messages="timeline?.messages ?? []"
           :system-events="target?.kind === 'room' ? systemEvents : []"
+          :mafia-lines="target?.kind === 'room' ? (mafiaView?.lines ?? []) : []"
           :has-older="timeline?.hasOlder ?? false"
           :older-loading="olderLoading"
           :loading="loading"
@@ -300,8 +366,8 @@ function onEnter(event: KeyboardEvent) {
 
       <aside
         id="chat-people"
-        class="sidebar sidebar-right"
-        :class="{ 'panel-open': mobilePanel === 'people' }"
+        class="sidebar people-sidebar"
+        :class="{ 'panel-open': openPanel === 'people' }"
         aria-labelledby="people-title"
       >
         <h2 id="people-title" class="panel-title">People</h2>
@@ -370,5 +436,5 @@ function onEnter(event: KeyboardEvent) {
         >{{ memberCount }} {{ memberCount === 1 ? "member" : "members" }}</span
       >
     </footer>
-  </section>
+  </div>
 </template>

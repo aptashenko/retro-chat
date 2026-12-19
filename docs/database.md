@@ -1,12 +1,12 @@
 # PostgreSQL — модель MVP v0.1
 
-PostgreSQL 17 используется через Compose с постоянным томом. Миграции V1–V3 задают текущую схему с гостевыми сессиями, каналами и личными диалогами.
+PostgreSQL 17 используется через Compose с постоянным томом. Миграции V1–V4 задают текущую схему с гостевыми сессиями, каналами и личными диалогами.
 
 | Таблица | Поля и связи |
 |---|---|
 | `users` | `id uuid PK`, `nickname`, `created_at`, `last_seen_at`. ID закрепляет гостевую идентичность и сохраняется в истории. |
 | `guest_sessions` | `nickname_key PK`, `token_hash UNIQUE`, `user_id UNIQUE FK → users`, `created_at`, `expires_at`, `revoked_at` nullable. Одна текущая аренда канонического ника. При истечении или отзыве строку можно атомарно заменить новой арендой с новым `user_id`. |
-| `rooms` | `id uuid PK`, `name UNIQUE`, `description`, `created_at`. В БД и URI используются имена `general`, `random`, `tech`, `music`. UI добавляет `#`. |
+| `rooms` | `id uuid PK`, `name UNIQUE`, `description`, `created_at`, `archived_at` nullable. В каталоге доступны `general` и `mafia`. Архивные каналы сохраняют связь с сообщениями. UI добавляет `#`. |
 | `conversations` | `id uuid PK`, `created_at`, `participant_low_id` и `participant_high_id` как FK к `users`. Проверка порядка и уникальность пары обеспечивают один личный диалог на пару пользователей. |
 | `conversation_members` | `conversation_id FK`, `user_id FK`, составной PK. `last_read_message_id` nullable. Обе записи создаются вместе с диалогом в одной транзакции. Состав участников фиксирован. |
 | `messages` | `id bigint PK`, `sender_id FK → users`, `room_id FK → rooms` nullable, `conversation_id FK → conversations` nullable, `client_message_id uuid`, `content`, `created_at`. |
@@ -25,6 +25,7 @@ PostgreSQL 17 используется через Compose с постоянны�
 1. Phase 2 — [V1__users_and_guest_sessions.sql](../backend/src/main/resources/db/migration/V1__users_and_guest_sessions.sql) создаёт пользователей и аренды. Конфликт аренды откатывает создание лишнего пользователя. Выход помечает аренду отозванной, а следующий вход под тем же ником атомарно заменяет её, сохраняя прежнего пользователя.
 2. Phase 3 — [V2__rooms_and_messages.sql](../backend/src/main/resources/db/migration/V2__rooms_and_messages.sql) добавляет начальные четыре комнаты, сообщения и индекс публичной истории. До появления диалогов сообщение обязательно принадлежит комнате. Сервис захватывает блокировку комнаты перед записью и проверяет действительность сессии отправителя в той же транзакции.
 3. Phase 6 — [V3__private_conversations.sql](../backend/src/main/resources/db/migration/V3__private_conversations.sql) добавляет таблицы диалогов, отметку прочтения и ограничение «ровно один адресат». Миграция сохраняет существующие записи комнат.
+4. [V4__archive_old_channels_and_add_mafia.sql](../backend/src/main/resources/db/migration/V4__archive_old_channels_and_add_mafia.sql) открывает `mafia` и архивирует `random`, `tech`, `music`, сохраняя их историю.
 
 Проверка V3 на чистой базе и обновлении с V2 остаётся незавершённой. [Стратегия проверки Flyway](testing.md#flyway)
 

@@ -7,6 +7,7 @@ export interface Guest {
 export interface Room {
   name: string;
   description: string;
+  mafiaEnabled: boolean;
 }
 
 export interface User {
@@ -28,6 +29,26 @@ export interface ChatMessage {
   createdAt: string;
   roomName?: string;
   conversationId?: string;
+}
+
+export interface MafiaLine {
+  id: number;
+  at: string;
+  text: string;
+}
+
+export interface MafiaView {
+  phase: "IDLE" | "LOBBY" | "NIGHT" | "DAY" | "FINISHED";
+  round: number;
+  turn: string | null;
+  deadline: string | null;
+  players: { nickname: string; alive: boolean }[];
+  role: "MAFIA" | "TOWN" | null;
+  canJoin: boolean;
+  canStart: boolean;
+  canLeave: boolean;
+  voteTargets: string[];
+  lines: MafiaLine[];
 }
 
 export interface ReadState {
@@ -140,6 +161,8 @@ export const chatApi = {
   logout: (signal?: AbortSignal) =>
     mutate<undefined>("/sessions/current", "DELETE", signal),
   rooms: (signal: AbortSignal) => request<Room[]>("/rooms", { signal }),
+  mafia: (room: string, signal: AbortSignal) =>
+    request<MafiaView>(`/rooms/${encodeURIComponent(room)}/mafia`, { signal }),
   history: (
     target: ChatTarget,
     signal: AbortSignal,

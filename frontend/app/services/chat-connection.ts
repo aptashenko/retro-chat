@@ -7,6 +7,10 @@ import {
 } from "./chat-api";
 import { parseChatEvent, type ChatEvent } from "./chat-events";
 
+const COMMAND_TIMEOUT_MS = 8000;
+
+export class ChatCommandError extends Error {}
+
 interface ConnectionCallbacks {
   connected: () => void;
   disconnected: () => void;
@@ -34,18 +38,30 @@ export function createChatConnection(callbacks: ConnectionCallbacks) {
 
   function failCommands() {
     for (const command of commands.values())
-      command.complete(new Error("Connection interrupted."));
+      command.complete(
+        new ChatCommandError(
+          "The chat connection closed before the server confirmed the command. Check the current state before retrying.",
+        ),
+      );
   }
 
   function receive(frame: IMessage) {
     const event = parseChatEvent(frame.body);
     if (!event || stopped) return;
-    if (event.type === "sync.ready" || event.type === "room.selected") {
+    if (
+      event.type === "sync.ready" ||
+      event.type === "room.selected" ||
+      event.type === "mafia.ack"
+    ) {
       commands.get(event.data.requestId)?.complete();
     } else if (event.type === "command.error" && event.data.requestId) {
       commands
         .get(event.data.requestId)
-        ?.complete(new Error(event.data.message));
+        ?.complete(
+          new ChatCommandError(
+            event.data.message.trim() || "The server rejected the command.",
+          ),
+        );
     } else {
       callbacks.event(event);
     }
@@ -77,12 +93,27 @@ export function createChatConnection(callbacks: ConnectionCallbacks) {
     if (!stopped) callbacks.disconnected();
   };
 
-  function command(destination: string) {
+  function command(
+    destination: string,
+    body?: { command: string; turn: string | null },
+  ) {
+    if (!client.connected) {
+      return Promise.reject(
+        new ChatCommandError(
+          "The chat is disconnected. Wait for it to reconnect, then try again.",
+        ),
+      );
+    }
     const requestId = crypto.randomUUID();
     return new Promise<void>((resolve, reject) => {
       const timeout = setTimeout(
-        () => complete(new Error("The server did not respond.")),
-        8000,
+        () =>
+          complete(
+            new ChatCommandError(
+              `The server did not confirm the command within ${COMMAND_TIMEOUT_MS / 1000} seconds. Check the current state before retrying.`,
+            ),
+          ),
+        COMMAND_TIMEOUT_MS,
       );
       function complete(error?: Error) {
         clearTimeout(timeout);
@@ -92,9 +123,16 @@ export function createChatConnection(callbacks: ConnectionCallbacks) {
       }
       commands.set(requestId, { complete });
       try {
-        client.publish({ destination, body: JSON.stringify({ requestId }) });
+        client.publish({
+          destination,
+          body: JSON.stringify({ ...body, requestId }),
+        });
       } catch {
-        complete(new Error("Connection interrupted."));
+        complete(
+          new ChatCommandError(
+            "The command could not be sent over the chat connection. Try again after reconnecting.",
+          ),
+        );
       }
     });
   }
@@ -128,6 +166,12 @@ export function createChatConnection(callbacks: ConnectionCallbacks) {
       } else {
         await command("/app/sync");
       }
+    },
+    playMafia(roomName: string, text: string, turn: string | null) {
+      return command(`/app/rooms/${encodeURIComponent(roomName)}/mafia`, {
+        command: text,
+        turn,
+      });
     },
     send(target: ChatTarget, clientMessageId: string, content: string) {
       client.publish({

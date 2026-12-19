@@ -52,11 +52,79 @@ class FlywayMigrationIT {
   void appliesFirstMigrationToPostgresAndValidatesIt() {
     assertThat(flyway.info().applied())
         .extracting(migration -> migration.getVersion().getVersion())
-        .contains("1");
+        .contains("1", "4");
     flyway.validate();
     assertThat(jdbc.sql("SELECT count(*) FROM users").query(Long.class).single()).isNotNegative();
     assertThat(jdbc.sql("SELECT count(*) FROM guest_sessions").query(Long.class).single())
         .isNotNegative();
+  }
+
+  @Test
+  void archiveMigrationPreservesMessagesFromExistingChannels() {
+    var config =
+        Flyway.configure()
+            .dataSource(POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword())
+            .schemas("room_archive_upgrade")
+            .defaultSchema("room_archive_upgrade");
+    config.target("3").load().migrate();
+    jdbc.sql(
+            """
+            INSERT INTO room_archive_upgrade.users (id, nickname, created_at, last_seen_at)
+            VALUES ('20000000-0000-4000-8000-000000000001', 'ArchiveGuest', now(), now())
+            """)
+        .update();
+    jdbc.sql(
+            """
+            INSERT INTO room_archive_upgrade.messages (sender_id, room_id, client_message_id, content)
+            SELECT '20000000-0000-4000-8000-000000000001', id,
+                   '20000000-0000-4000-8000-000000000002', 'v3 message'
+            FROM room_archive_upgrade.rooms WHERE name = 'random'
+            """)
+        .update();
+    var upgraded = config.target("4").load();
+    upgraded.migrate();
+    upgraded.validate();
+
+    assertThat(
+            jdbc.sql(
+                    """
+                    SELECT name FROM room_archive_upgrade.rooms
+                    WHERE archived_at IS NULL ORDER BY name
+                    """)
+                .query(String.class)
+                .list())
+        .containsExactly("general", "mafia");
+    assertThat(
+            jdbc.sql(
+                    """
+                    SELECT m.content FROM room_archive_upgrade.messages m
+                    JOIN room_archive_upgrade.rooms r ON r.id = m.room_id
+                    WHERE r.name = 'random' AND r.archived_at IS NOT NULL
+                    """)
+                .query(String.class)
+                .list())
+        .containsExactly("v3 message");
+  }
+
+  @Test
+  void listsOnlyOpenChannelsAndAllowsMafiaOnlyInItsOwnChannel() throws Exception {
+    try (Browser browser = new Browser("192.0.2.60")) {
+      assertThat(browser.login("RoomGuest", browser.csrf()).statusCode()).isEqualTo(201);
+      var catalog = browser.request("GET", "/rooms", "", Map.of());
+      assertThat(catalog.statusCode()).isEqualTo(200);
+      var rooms = body(catalog);
+      assertThat(rooms.size()).isEqualTo(2);
+      assertThat(rooms.get(0).get("name").stringValue()).isEqualTo("general");
+      assertThat(rooms.get(0).get("mafiaEnabled").booleanValue()).isFalse();
+      assertThat(rooms.get(1).get("name").stringValue()).isEqualTo("mafia");
+      assertThat(rooms.get(1).get("mafiaEnabled").booleanValue()).isTrue();
+      assertError(
+          browser.request("GET", "/rooms/general/mafia", "", Map.of()), 403, "MAFIA_DISABLED");
+      assertError(
+          browser.request("GET", "/rooms/random/messages", "", Map.of()), 404, "ROOM_NOT_FOUND");
+      assertThat(browser.request("GET", "/rooms/mafia/mafia", "", Map.of()).statusCode())
+          .isEqualTo(200);
+    }
   }
 
   @Test

@@ -1,12 +1,15 @@
 package io.retrochat.chat;
 
+import io.retrochat.auth.GuestProfile;
 import io.retrochat.auth.GuestSession;
+import io.retrochat.auth.GuestSessionCreated;
 import io.retrochat.auth.GuestSessionRevoked;
 import io.retrochat.auth.GuestSessionService;
 import io.retrochat.common.ApiProblem;
 import io.retrochat.presence.PresenceRegistry;
 import java.io.IOException;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -17,6 +20,7 @@ import java.util.function.Predicate;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.event.EventListener;
+import org.springframework.dao.DataAccessException;
 import org.springframework.http.HttpStatus;
 import org.springframework.messaging.simp.SimpMessageHeaderAccessor;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -33,12 +37,16 @@ class ChatConnections {
   private static final int MAX_CONNECTIONS_PER_GUEST = 5;
   private static final int MAX_SUBSCRIPTIONS = 5;
   private static final int MAX_SENDS = 10;
+  private static final int PROFILE_PAGE_SIZE = 100;
+  private static final Duration RECONNECT_GRACE = Duration.ofSeconds(30);
 
   private final Clock clock;
   private final GuestSessionService sessions;
   private final PresenceRegistry presence;
   private final Map<String, Connection> connections = new HashMap<>();
+  private final Map<UUID, OfflineSession> offlineSessions = new HashMap<>();
   private final Map<UUID, SendWindow> sendWindows = new HashMap<>();
+  private boolean restoredOfflineSessions;
 
   ChatConnections(Clock clock, GuestSessionService sessions, PresenceRegistry presence) {
     this.clock = clock;
@@ -48,7 +56,7 @@ class ChatConnections {
 
   synchronized boolean register(WebSocketSession socket, GuestSession guest) {
     Instant now = clock.instant();
-    if (!now.isBefore(guest.expiresAt())) {
+    if (!canConnect(guest, now)) {
       return false;
     }
     long count =
@@ -63,9 +71,18 @@ class ChatConnections {
   }
 
   synchronized void remove(String sessionId) {
-    if (connections.remove(sessionId) != null) {
+    Connection connection = connections.remove(sessionId);
+    if (connection != null) {
       presence.disconnected(sessionId, true);
+      if (connection.connected && !hasConnectedGuest(connection.guest.userId())) {
+        scheduleOffline(connection.guest, clock.instant());
+      }
     }
+  }
+
+  @TransactionalEventListener
+  synchronized void onGuestCreated(GuestSessionCreated event) {
+    scheduleOffline(event.guest(), clock.instant());
   }
 
   @EventListener
@@ -84,7 +101,10 @@ class ChatConnections {
         .ifPresent(
             profile -> {
               synchronized (this) {
-                if (activeConnection(sessionId, clock.instant()) != null) {
+                Connection connection = activeConnection(sessionId, clock.instant());
+                if (connection != null && !connection.connected) {
+                  connection.connected = true;
+                  offlineSessions.remove(guest.userId());
                   presence.connected(sessionId, profile);
                 }
               }
@@ -166,13 +186,66 @@ class ChatConnections {
     closeMatching(connection -> connection.guest.userId().equals(event.guest().id()), event);
   }
 
-  @Scheduled(fixedDelay = 10_000)
+  @Scheduled(initialDelay = 10_000, fixedDelay = 10_000)
   void closeExpiredSessions() {
     Instant now = clock.instant();
     closeMatching(connection -> !now.isBefore(connection.guest.expiresAt()), null);
+    restoreOfflineSessions();
+    List<OfflineSession> due;
     synchronized (this) {
       sendWindows.values().removeIf(window -> !now.isBefore(window.endsAt()));
+      due =
+          offlineSessions.values().stream()
+              .filter(session -> !now.isBefore(session.deadline()))
+              .toList();
     }
+    for (OfflineSession session : due) {
+      try {
+        sessions.revoke(session.guest());
+        synchronized (this) {
+          offlineSessions.remove(session.guest().userId(), session);
+        }
+      } catch (DataAccessException exception) {
+        LOG.warn("Could not revoke an offline guest session", exception);
+      }
+    }
+  }
+
+  private void restoreOfflineSessions() {
+    if (restoredOfflineSessions) {
+      return;
+    }
+    UUID cursor = null;
+    Instant now = clock.instant();
+    List<GuestProfile> page;
+    do {
+      page = sessions.activeProfilesAfter(cursor, PROFILE_PAGE_SIZE);
+      synchronized (this) {
+        for (GuestProfile guest : page) {
+          scheduleOffline(guest, now);
+        }
+      }
+      if (!page.isEmpty()) {
+        cursor = page.getLast().id();
+      }
+    } while (page.size() == PROFILE_PAGE_SIZE);
+    restoredOfflineSessions = true;
+  }
+
+  private void scheduleOffline(GuestProfile profile, Instant now) {
+    if (!hasConnectedGuest(profile.id())) {
+      scheduleOffline(new GuestSession(profile.id(), profile.expiresAt()), now);
+    }
+  }
+
+  private void scheduleOffline(GuestSession guest, Instant now) {
+    offlineSessions.putIfAbsent(
+        guest.userId(), new OfflineSession(guest, now.plus(RECONNECT_GRACE)));
+  }
+
+  private boolean hasConnectedGuest(UUID userId) {
+    return connections.values().stream()
+        .anyMatch(connection -> connection.connected && connection.guest.userId().equals(userId));
   }
 
   private void closeMatching(Predicate<Connection> predicate, GuestSessionRevoked revocation) {
@@ -190,6 +263,7 @@ class ChatConnections {
                 return true;
               });
       if (revocation != null) {
+        offlineSessions.remove(revocation.guest().id());
         presence.revoked(revocation.guest());
       }
     }
@@ -213,13 +287,19 @@ class ChatConnections {
 
   private Connection activeConnection(String sessionId, Instant now) {
     Connection connection = connections.get(sessionId);
-    return connection != null && now.isBefore(connection.guest.expiresAt()) ? connection : null;
+    return connection != null && canConnect(connection.guest, now) ? connection : null;
+  }
+
+  private boolean canConnect(GuestSession guest, Instant now) {
+    OfflineSession offline = offlineSessions.get(guest.userId());
+    return now.isBefore(guest.expiresAt()) && (offline == null || now.isBefore(offline.deadline()));
   }
 
   private static final class Connection {
     private final WebSocketSession socket;
     private final GuestSession guest;
     private final Map<String, String> subscriptions = new HashMap<>();
+    private boolean connected;
 
     private Connection(WebSocketSession socket, GuestSession guest) {
       this.socket = socket;
@@ -228,4 +308,6 @@ class ChatConnections {
   }
 
   private record SendWindow(Instant endsAt, int attempts) {}
+
+  private record OfflineSession(GuestSession guest, Instant deadline) {}
 }

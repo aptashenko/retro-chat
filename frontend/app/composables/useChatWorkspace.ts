@@ -9,7 +9,10 @@ import {
   type Room,
   type User,
 } from "~/services/chat-api";
-import { createChatConnection } from "~/services/chat-connection";
+import {
+  ChatCommandError,
+  createChatConnection,
+} from "~/services/chat-connection";
 import type { ChatEvent } from "~/services/chat-events";
 import { compareMessageIds } from "./useChatHistory";
 
@@ -69,6 +72,28 @@ export function useChatWorkspace(guest: Guest, expire: () => void) {
   );
   const activePending = computed(() =>
     target.value ? pending.get(targetPath(target.value)) : undefined,
+  );
+  const mafia = useMafia(
+    computed(() => {
+      const active = target.value;
+      if (
+        active?.kind === "room" &&
+        rooms.value.some((room) => room.name === active.id && room.mafiaEnabled)
+      )
+        return active.id;
+    }),
+    (room, text, turn) => {
+      if (!connection || !ready.value) {
+        return Promise.reject(
+          new ChatCommandError(
+            connectionState.value === "Online"
+              ? "The channel is still synchronizing. Try again when it is ready."
+              : "The chat is not connected. Wait for it to connect, then try again.",
+          ),
+        );
+      }
+      return connection.playMafia(room, text, turn);
+    },
   );
 
   function report(error: unknown, fallback: string) {
@@ -158,6 +183,7 @@ export function useChatWorkspace(guest: Guest, expire: () => void) {
     try {
       if (live) await connection?.synchronize(roomName.value);
       viewSignal.throwIfAborted();
+      if (live && active.kind === "room") void mafia.refresh();
       const snapshots = Promise.allSettled([
         people.loadGuests(viewSignal),
         people.loadMembers(roomName.value, viewSignal),
@@ -349,6 +375,13 @@ export function useChatWorkspace(guest: Guest, expire: () => void) {
   function receive(event: ChatEvent) {
     people.receive(event);
     switch (event.type) {
+      case "mafia.changed":
+        if (
+          target.value?.kind === "room" &&
+          target.value.id === event.data.roomName
+        )
+          void mafia.refresh();
+        break;
       case "message.created":
       case "message.ack": {
         const message =
@@ -445,6 +478,7 @@ export function useChatWorkspace(guest: Guest, expire: () => void) {
     openingPeer,
     activePending,
     systemEvents,
+    mafia,
     ...people,
     selectRoom,
     selectConversation,

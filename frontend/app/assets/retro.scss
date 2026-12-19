@@ -53,11 +53,240 @@ button:disabled {
   outline-offset: -3px;
 }
 
-main {
-  min-block-size: 100dvh;
+.desktop {
+  --taskbar-height: 2.5rem;
+  --window-gutter: clamp(0.5rem, 3vw, 2rem);
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  block-size: 100dvh;
+  background: #176765;
+}
+
+.desktop-surface {
+  position: relative;
+  display: grid;
+  padding: var(--window-gutter);
+}
+
+.desktop-shortcut {
+  display: grid;
+  justify-items: center;
+  gap: 0.5rem;
+  place-self: start;
+  padding: 0.5rem;
+  border: 0;
+  background: transparent;
+  color: #fffef7;
+  touch-action: none;
+  user-select: none;
+
+  &:focus-visible {
+    outline: 1px dotted currentColor;
+    outline-offset: -1px;
+  }
+
+  &.is-selected .shortcut-label {
+    background: var(--blue);
+  }
+
+  &.is-dragging {
+    cursor: grabbing;
+  }
+}
+
+.shortcut-icon {
+  position: relative;
   display: grid;
   place-items: center;
-  padding: clamp(0.5rem, 3vw, 2rem);
+  inline-size: 44px;
+  block-size: 35px;
+  padding-block-end: 4px;
+  background: #24465b;
+  border: 4px solid var(--face);
+  box-shadow:
+    0 0 0 1px var(--edge),
+    2px 3px #103d3c,
+    inset 2px 2px var(--blue-dark);
+
+  .pixel-chat {
+    scale: 1.25;
+  }
+}
+
+.shortcut-arrow {
+  position: absolute;
+  inset: auto auto -6px -6px;
+  inline-size: 15px;
+  block-size: 15px;
+  text-align: center;
+  color: var(--blue-dark);
+  background: var(--paper);
+  border: 1px solid var(--edge);
+  font: bold 13px/13px sans-serif;
+}
+
+.shortcut-label {
+  padding-inline: 4px;
+  text-shadow: 1px 1px #103d3c;
+}
+
+.desktop-window {
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  place-items: center;
+  padding: var(--window-gutter);
+  pointer-events: none;
+}
+
+.chat-popup {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  inline-size: min(100%, 37rem);
+  max-block-size: 100%;
+  pointer-events: auto;
+
+  &:has(.workspace) {
+    inline-size: min(100%, 72rem);
+    block-size: min(100%, 46rem);
+  }
+
+  &:focus {
+    outline: none;
+  }
+}
+
+@media (min-width: 900px) {
+  .desktop-window {
+    padding-inline: max(var(--window-gutter), 7.5rem);
+  }
+}
+
+@media (width < 900px) and (height >= 550px) {
+  .desktop-window {
+    padding-block-start: calc(var(--window-gutter) + 4.5rem);
+  }
+}
+
+.taskbar {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  block-size: var(--taskbar-height);
+  padding: 3px 6px;
+  border-block-start: 2px solid var(--light);
+  background: var(--face);
+}
+
+.taskbar-start {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 7px;
+  font-weight: 700;
+}
+
+.start-symbol {
+  position: relative;
+  inline-size: 15px;
+  block-size: 15px;
+
+  &::before {
+    position: absolute;
+    inset: 1px auto auto 1px;
+    inline-size: 6px;
+    block-size: 6px;
+    background: #ad4533;
+    box-shadow:
+      7px 0 #397247,
+      0 7px #315989,
+      7px 7px #ad782f;
+    content: "";
+  }
+}
+
+.start-menu {
+  position: fixed;
+  inset: auto auto calc(var(--taskbar-height) + 2px) 6px;
+  inline-size: min(14rem, calc(100vw - 12px));
+  margin: 0;
+  border: 0;
+  color: var(--ink);
+}
+
+.start-menu .start-action {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  inline-size: 100%;
+  min-block-size: 38px;
+  text-align: start;
+
+  &:hover,
+  &:focus-visible {
+    color: #fffef7;
+    background: var(--selection);
+    box-shadow: none;
+    outline-color: #f1ef9a;
+  }
+}
+
+.taskbar-app {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  inline-size: min(10rem, 55vw);
+}
+
+.taskbar-help {
+  padding: 3px 8px;
+  color: var(--muted);
+  box-shadow: var(--sunken);
+}
+
+.taskbar-clock {
+  display: grid;
+  flex: none;
+  place-items: center;
+  min-inline-size: 4.7rem;
+  min-block-size: 30px;
+  margin-inline-start: auto;
+  padding-inline: 5px;
+  box-shadow: var(--sunken);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.touch-hint {
+  display: none;
+}
+
+.power-screen {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: #000;
+}
+
+.farewell-message {
+  color: #f0bf74;
+  font:
+    bold clamp(1.25rem, 4vw, 2rem) / 1.5 "Courier New",
+    monospace;
+  text-align: center;
+}
+
+@media (pointer: coarse) {
+  .mouse-hint {
+    display: none;
+  }
+
+  .touch-hint {
+    display: inline;
+  }
 }
 
 h1,
@@ -89,6 +318,61 @@ p {
   h1 {
     font-size: 0.94rem;
     font-weight: 700;
+  }
+
+  .window-controls {
+    display: flex;
+    gap: 3px;
+    margin-inline-start: auto;
+  }
+
+  .window-controls .retro-button {
+    inline-size: 28px;
+    min-block-size: 24px;
+    padding: 0;
+    color: var(--ink);
+    font-weight: 700;
+    line-height: 1;
+  }
+}
+
+.draggable-titlebar {
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+
+  &.is-dragging {
+    cursor: grabbing;
+  }
+
+  &:focus-visible {
+    outline-color: var(--light);
+  }
+}
+
+.exit-dialog {
+  inline-size: min(calc(100% - 2rem), 21rem);
+  border: 0;
+  color: var(--ink);
+
+  &::backdrop {
+    background: rgb(16 39 73 / 35%);
+  }
+}
+
+.exit-dialog-content {
+  display: grid;
+  gap: 1rem;
+  padding: 1rem;
+}
+
+.exit-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.4rem;
+
+  button {
+    min-inline-size: 5rem;
   }
 }
 
@@ -124,7 +408,8 @@ p {
 }
 
 .login-window {
-  inline-size: min(100%, 34rem);
+  min-block-size: 0;
+  overflow: auto;
 }
 
 .login-layout {
@@ -211,8 +496,6 @@ p {
   margin-block-end: 1rem;
 }
 .boot-screen {
-  display: grid;
-  gap: 0.5rem;
   padding: 1.5rem;
 }
 .login-form {
@@ -303,11 +586,11 @@ p {
 }
 
 .workspace {
-  inline-size: min(100%, 81rem);
-  block-size: min(53rem, calc(100dvh - clamp(1rem, 6vw, 4rem)));
-  min-block-size: 27rem;
   display: grid;
-  grid-template-rows: auto auto minmax(0, 1fr) auto;
+  grid-template-rows: auto minmax(9rem, 1fr) auto;
+  min-block-size: 0;
+  min-inline-size: 0;
+  overflow: auto;
 }
 
 .menu-bar {
@@ -333,6 +616,21 @@ p {
 .menu-button:disabled {
   color: var(--muted);
 }
+
+.channel-picker {
+  position: relative;
+}
+
+.channel-toggle {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.channel-caret {
+  font-size: 0.75em;
+}
+
 .menu-user {
   color: var(--muted);
   margin-inline-start: auto;
@@ -345,11 +643,7 @@ p {
 
 .chat-layout {
   display: grid;
-  grid-template-columns: clamp(8.5rem, 17vw, 13rem) minmax(0, 1fr) clamp(
-      9rem,
-      18vw,
-      14rem
-    );
+  grid-template-columns: minmax(0, 1fr) clamp(9rem, 18vw, 14rem);
   gap: 4px;
   min-block-size: 0;
 }
@@ -360,6 +654,18 @@ p {
   background: #e5e3d9;
   box-shadow: var(--sunken);
   padding: 2px;
+}
+
+.channel-dropdown {
+  position: absolute;
+  z-index: 1;
+  inset: calc(100% + 2px) auto auto 0;
+  inline-size: min(14rem, calc(100vw - 3rem));
+  max-block-size: min(20rem, 48dvh);
+  overscroll-behavior: contain;
+  box-shadow:
+    var(--raised),
+    2px 3px var(--edge);
 }
 
 .panel-title {
@@ -476,6 +782,61 @@ p {
     font-size: 0.76rem;
     margin-block-start: 2px;
   }
+}
+
+.mafia-panel {
+  min-inline-size: 0;
+  background: #e9e9dc;
+  box-shadow: var(--sunken);
+  font-size: 0.78rem;
+}
+
+.mafia-summary,
+.mafia-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+
+.mafia-summary {
+  padding-inline: 3px 8px;
+  color: var(--blue-dark);
+}
+
+.mafia-guide {
+  background: var(--paper);
+  box-shadow: var(--sunken);
+  padding: 6px 8px;
+
+  h3 {
+    margin: 0;
+    color: var(--blue-dark);
+    font-size: inherit;
+  }
+
+  ol {
+    margin-block: 4px;
+    padding-inline-start: 1.3rem;
+  }
+}
+
+.mafia-controls {
+  display: grid;
+  gap: 5px;
+  max-block-size: min(9rem, 27dvh);
+  overflow: auto;
+  padding: 4px 8px 8px;
+
+  select {
+    inline-size: auto;
+    max-inline-size: 100%;
+    padding-block: 4px;
+  }
+}
+
+.message-row .mafia-bot {
+  color: #35572b;
 }
 
 .transcript {
@@ -597,10 +958,6 @@ p {
 }
 
 @media (max-width: 700px) {
-  .workspace {
-    block-size: calc(100dvh - clamp(1rem, 6vw, 4rem));
-    min-block-size: 22rem;
-  }
   .mobile-toggle {
     display: inline-block;
   }
@@ -612,10 +969,10 @@ p {
     grid-template-rows: auto minmax(0, 1fr);
     gap: 3px;
   }
-  .sidebar {
+  .people-sidebar {
     display: none;
   }
-  .sidebar.panel-open {
+  .people-sidebar.panel-open {
     display: block;
     grid-row: 1;
     max-block-size: min(30dvh, 13rem);

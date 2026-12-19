@@ -23,7 +23,7 @@ trap cleanup EXIT
 "${compose[@]}" up --build --wait --wait-timeout 120
 base_url="http://$("${compose[@]}" port frontend 8080)"
 page="$(curl --fail --silent --show-error --max-time 10 "$base_url/")"
-[[ "$page" == *"<h1>RetroChat</h1>"* ]]
+[[ "$page" == *'aria-label="Open RetroChat"'* ]]
 
 health="$(curl --fail --silent --show-error --max-time 10 "$base_url/api/health/readiness")"
 [[ "$health" == '{"status":"UP"}' ]]

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { ChatMessage } from "~/services/chat-api";
+import type { ChatMessage, MafiaLine } from "~/services/chat-api";
 import type { ChatEvent } from "~/services/chat-events";
 
 type MemberEvent = Extract<
@@ -10,6 +10,7 @@ type MemberEvent = Extract<
 const {
   messages,
   systemEvents,
+  mafiaLines,
   hasOlder,
   olderLoading,
   loading,
@@ -18,6 +19,7 @@ const {
 } = defineProps<{
   messages: ChatMessage[];
   systemEvents: MemberEvent[];
+  mafiaLines: MafiaLine[];
   hasOlder: boolean;
   olderLoading: boolean;
   loading: boolean;
@@ -43,6 +45,11 @@ const rows = computed(() =>
       key: `presence-${event.data.revision}`,
       at: event.data.at,
       event,
+    })),
+    ...mafiaLines.map((line) => ({
+      key: `mafia-${line.id}`,
+      at: line.at,
+      line,
     })),
   ].sort((a, b) => Date.parse(a.at) - Date.parse(b.at)),
 );
@@ -116,6 +123,10 @@ onMounted(() => {
             >{{ row.message.sender.nickname }}</strong
           >
           <span class="message-text">{{ row.message.content }}</span>
+        </template>
+        <template v-else-if="'line' in row">
+          <strong class="mafia-bot">MafiaBot</strong>
+          <span class="message-text">{{ row.line.text }}</span>
         </template>
         <span v-else class="system-message">
           {{ row.event.data.user.nickname }}

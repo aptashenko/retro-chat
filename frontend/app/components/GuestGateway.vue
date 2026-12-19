@@ -7,6 +7,7 @@ const nickname = ref("");
 const checking = ref(true);
 const unavailable = ref(false);
 const busy = ref(false);
+const canClose = computed(() => !checking.value && !busy.value);
 const problem = ref("");
 const lifetime = new AbortController();
 
@@ -46,17 +47,22 @@ async function login() {
 }
 
 async function logout() {
-  if (busy.value) return;
+  if (!canClose.value) return false;
+  if (!session.guest) return true;
   busy.value = true;
   problem.value = "";
   try {
     await session.logout(lifetime.signal);
+    return true;
   } catch (error) {
     problem.value = errorMessage(error, "Could not sign out. Try again.");
+    return false;
   } finally {
     busy.value = false;
   }
 }
+
+defineExpose({ canClose, logout });
 
 function expire() {
   session.expire();
@@ -77,15 +83,7 @@ onScopeDispose(() => lifetime.abort());
     @logout="logout"
     @expired="expire"
   />
-  <section
-    v-else
-    class="retro-window login-window"
-    aria-labelledby="login-title"
-  >
-    <header class="titlebar">
-      <span class="pixel-chat" aria-hidden="true" />
-      <h1 id="login-title">RetroChat</h1>
-    </header>
+  <div v-else class="login-window">
     <div class="login-layout">
       <div class="login-art" aria-hidden="true">
         <div class="monitor">
@@ -143,5 +141,5 @@ onScopeDispose(() => lifetime.abort());
         ><span class="status-light" aria-hidden="true" /> Guest access</span
       >
     </footer>
-  </section>
+  </div>
 </template>

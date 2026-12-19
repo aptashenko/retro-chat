@@ -18,7 +18,7 @@ import org.springframework.security.core.Authentication;
 class ChatMessagingSecurity {
   private static final Pattern ROOM_TOPIC = Pattern.compile("/topic/rooms/([a-z0-9-]{1,32})");
   private static final Pattern ROOM_COMMAND =
-      Pattern.compile("/app/rooms/[a-z0-9-]{1,32}/(?:select|messages)");
+      Pattern.compile("/app/rooms/[a-z0-9-]{1,32}/(?:select|messages|mafia)");
   private static final Pattern PRIVATE_COMMAND =
       Pattern.compile(
           "/app/conversations/[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}/messages");

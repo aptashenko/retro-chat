@@ -1,6 +1,7 @@
 package io.retrochat.chat;
 
 import io.retrochat.common.ApiProblem;
+import io.retrochat.mafia.MafiaService;
 import io.retrochat.message.MessageService;
 import io.retrochat.room.RoomService;
 import java.util.LinkedHashMap;
@@ -8,6 +9,7 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.function.BiFunction;
 import java.util.regex.Pattern;
+import org.springframework.context.event.EventListener;
 import org.springframework.http.HttpStatus;
 import org.springframework.messaging.handler.annotation.DestinationVariable;
 import org.springframework.messaging.handler.annotation.Header;
@@ -25,12 +27,15 @@ class ChatController {
   private static final String USER_EVENTS = "/queue/events";
   private static final Pattern UUID_FORMAT =
       Pattern.compile("[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}");
+  private static final Pattern MAFIA_PREFIX =
+      Pattern.compile("^/mafia(?:\\s|$)", Pattern.CASE_INSENSITIVE);
 
   private final ChatConnections connections;
   private final RoomService rooms;
   private final MessageService messages;
   private final SimpMessagingTemplate broker;
   private final ConversationEvents conversationEvents;
+  private final MafiaService mafia;
   private final ObjectMapper json;
 
   ChatController(
@@ -39,12 +44,14 @@ class ChatController {
       MessageService messages,
       SimpMessagingTemplate broker,
       ConversationEvents conversationEvents,
+      MafiaService mafia,
       ObjectMapper json) {
     this.connections = connections;
     this.rooms = rooms;
     this.messages = messages;
     this.broker = broker;
     this.conversationEvents = conversationEvents;
+    this.mafia = mafia;
     this.json = json;
   }
 
@@ -84,14 +91,37 @@ class ChatController {
         "clientMessageId",
         (clientMessageId, body) -> {
           var sender = connections.authorizeRoomSend(sessionId, room);
-          var saved =
-              messages.saveRoomMessage(sender, room, clientMessageId, readString(body, "content"));
+          var saved = messages.saveRoomMessage(sender, room, clientMessageId, chatContent(body));
           if (saved.created()) {
             broker.convertAndSend(
                 "/topic/rooms/" + room, new ChatEvent("message.created", saved.message()));
           }
           return messageAck(clientMessageId, saved.message());
         });
+  }
+
+  @MessageMapping("/rooms/{room}/mafia")
+  @SendToUser(value = USER_EVENTS, broadcast = false)
+  ChatEvent mafiaCommand(
+      @DestinationVariable String room,
+      @Header("simpSessionId") String sessionId,
+      @Payload(required = false) byte[] payload) {
+    return command(
+        payload,
+        "requestId",
+        (requestId, body) -> {
+          var guest = connections.authorizeRoomSend(sessionId, room);
+          UUID turn = body.hasNonNull("turn") ? readUuid(body, "turn") : null;
+          mafia.command(room, guest, readString(body, "command"), turn);
+          return new ChatEvent("mafia.ack", Map.of("requestId", requestId));
+        });
+  }
+
+  @EventListener
+  void mafiaChanged(MafiaService.Changed event) {
+    broker.convertAndSend(
+        "/topic/rooms/" + event.roomName(),
+        new ChatEvent("mafia.changed", Map.of("roomName", event.roomName())));
   }
 
   @MessageMapping("/conversations/{conversationId}/messages")
@@ -107,7 +137,7 @@ class ChatController {
           var sender = connections.authorizePrivateSend(sessionId);
           var saved =
               messages.savePrivateMessage(
-                  sender, conversationId, clientMessageId, readString(body, "content"));
+                  sender, conversationId, clientMessageId, chatContent(body));
           if (saved.created()) {
             var event = new ChatEvent("message.created", saved.message());
             conversationEvents.send(sender.userId(), event);
@@ -160,6 +190,15 @@ class ChatController {
       throw new ApiProblem(HttpStatus.BAD_REQUEST, "INVALID_REQUEST", field + " must be a UUID.");
     }
     return UUID.fromString(value);
+  }
+
+  private static String chatContent(JsonNode body) {
+    String content = readString(body, "content");
+    if (MAFIA_PREFIX.matcher(content.stripLeading()).find()) {
+      throw new ApiProblem(
+          HttpStatus.BAD_REQUEST, "INVALID_MAFIA_COMMAND", "Use the Mafia controls in #mafia.");
+    }
+    return content;
   }
 
   private static String readString(JsonNode body, String field) {

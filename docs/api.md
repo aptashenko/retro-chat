@@ -12,9 +12,10 @@
 | `POST /sessions` | `{nickname}` → `201`, устанавливает cookie и возвращает `{userId, nickname, expiresAt}`. `409` при занятом нике или уже открытой сессии в браузерном контексте. |
 | `GET /sessions/current` | `200` с текущей гостевой сессией или `401`, если она недействительна. |
 | `DELETE /sessions/current` | `204`, отзывает сессию, очищает cookie и закрывает привязанные WebSocket-соединения. |
-| `GET /rooms` | `200`, массив из четырёх комнат с `{name, description}`, отсортированный по имени. |
+| `GET /rooms` | `200`, открытые каналы `general` и `mafia` с `{name, description, mafiaEnabled}`, отсортированные по имени. |
 | `GET /rooms/{name}/messages` | `200`, история указанной комнаты. |
 | `GET /rooms/{name}/members` | `200` с `{items, nextCursor, totalCount, revision}`. Элемент содержит `{id, nickname}`. |
+| `GET /rooms/{name}/mafia` | `200` в канале `mafia` с фазой, идентификатором хода `turn`, сроком голосования, списком игроков и репликами MafiaBot. Роль и цели голосования относятся только к текущему гостю. Для `general` возвращается `403 MAFIA_DISABLED`, для архивного канала — `404 ROOM_NOT_FOUND`. Ответ со снимком не кэшируется. |
 | `GET /presence` | `200` с `{items, nextCursor, revision}`. Элемент содержит `{id, nickname, status, lastSeenAt, expiresAt}`. В список входят гости с действующей сессией. |
 | `GET /conversations` | `200` с `{items, nextCursor}`, до 50 своих диалогов по возрастанию UUID. Для следующей страницы передаётся параметр `cursor`. |
 | `POST /conversations` | `{peerUserId}` → `201` для нового диалога или `200` для существующей пары. Создание требует действующей гостевой идентичности собеседника. Диалог с собой отклоняется. |
@@ -39,21 +40,24 @@ Endpoint `/ws` использует WebSocket handshake с cookie. При `CONNE
 
 | SUBSCRIBE | События сервера |
 |---|---|
-| `/topic/rooms/{name}` | `message.created`, `room.member.joined` и `room.member.left` в четырёх публичных комнатах. |
-| `/user/queue/events` | `sync.ready`, `room.selected`, `message.ack`, `presence.changed`, `command.error`, личный `message.created` и собственный `conversation.read`. |
+| `/topic/rooms/{name}` | `message.created`, `room.member.joined`, `room.member.left` и `mafia.changed` в публичных комнатах. |
+| `/user/queue/events` | `sync.ready`, `room.selected`, `message.ack`, `mafia.ack`, `presence.changed`, `command.error`, личный `message.created` и собственный `conversation.read`. |
 
 | SEND | Тело и эффект |
 |---|---|
 | `/app/sync` | `{requestId}` → `sync.ready` в запросившее соединение после обработки его подписок. |
 | `/app/rooms/{name}/select` | `{requestId}` → `room.selected` в запросившее соединение. Текущая комната меняется для этой вкладки. |
 | `/app/rooms/{name}/messages` | `{clientMessageId, content}` → запись в выбранную комнату, `message.ack` в отправившее соединение и публичный `message.created` для новой записи. |
+| `/app/rooms/{name}/mafia` | `{requestId, command, turn}` → команда в выбранном канале `mafia` и `mafia.ack` в отправившее соединение. В `general` команда отклоняется с `MAFIA_DISABLED`. Для голосования `turn` должен совпадать с текущей фазой. |
 | `/app/conversations/{id}/messages` | `{clientMessageId, content}` → запись после проверки членства, `message.ack` в отправившее соединение и личный `message.created` всем подключённым вкладкам обоих участников для новой записи. |
 
 `clientMessageId` и `requestId` — UUID. Событие имеет `type` и `data`. Подтверждение содержит `{clientMessageId, message}`, а `message.created` — серверный DTO сообщения в `data`. Ошибка команды возвращает код и доступный идентификатор корреляции. Например, `ROOM_NOT_SELECTED` требует сначала выбрать комнату, `MESSAGE_RATE_LIMIT` — выждать перед повтором. Нарушение протокола или отсутствие прав на подписку может завершить соединение через STOMP `ERROR`.
 
 События `room.member.joined` и `room.member.left` содержат `{roomName, user, at, totalCount, revision}`. `user` содержит `{id, nickname}`. События приходят при выборе комнаты первой вкладкой и уходе последней вкладки этого гостя. Они доступны в живом потоке.
 
-`presence.changed` содержит `{user, status, active, expiresAt, at, revision}`. Первый STOMP `CONNECTED` делает гостя `ONLINE`, а закрытие последнего соединения — `OFFLINE`. После отзыва сессии событие содержит `active: false`. Даже без события клиент убирает истёкший профиль по `expiresAt`.
+`mafia.changed` содержит только `{roomName}`. Клиент запрашивает актуальный снимок по HTTP. Команды и отдельные голоса отсутствуют в общей ленте. В ленту попадают реплики MafiaBot о ходе игры и итогах голосования.
+
+`presence.changed` содержит `{user, status, active, expiresAt, at, revision}`. Первый STOMP `CONNECTED` делает гостя `ONLINE`, а закрытие последнего соединения — `OFFLINE`. Если гость не переподключился за 30 секунд, фоновая проверка отзывает сессию и освобождает ник. После отзыва событие содержит `active: false`. Даже без события клиент убирает истёкший профиль по `expiresAt`.
 
 `conversation.read` содержит `{conversationId, lastReadMessageId, unreadCount}` и доставляется вкладкам гостя, который продвинул отметку. При переподключении список диалогов и история восстанавливают актуальное состояние. Новая отправка собеседнику с завершившейся сессией возвращает `PEER_NOT_AVAILABLE`. Повтор уже сохранённой команды по-прежнему получает подтверждение. [Spring STOMP User Destinations](https://docs.spring.io/spring-framework/reference/web/websocket/stomp/user-destination.html)
 
